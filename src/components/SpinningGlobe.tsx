@@ -1,16 +1,31 @@
 import { useEffect, useMemo, useRef } from "react"
-import { geoArea, geoOrthographic, geoPath } from "d3-geo"
+import {
+  geoArea,
+  geoCentroid,
+  geoContains,
+  geoDistance,
+  geoOrthographic,
+  geoPath,
+} from "d3-geo"
 import type { MultiPolygon as GeoMultiPolygon } from "geojson"
 import type { Geometry } from "@/game/shapes"
 
 const DONE = "#009999"
 const EMPTY = "#ffffff"
+const HILITE = "#f59e0b"
 const STEP = 0.35
 const SKIP = new Set(["AQ"])
 const SPEED = 9
 const TILT = -18
 const START = 15
 const FRAME_MS = 32
+const MAX_TILT = 70
+const FRICTION = 2.5
+const MAX_VEL = 400
+const TAP_PX = 8
+const TAP_MS = 500
+const SMALL_SR = 0.0006
+const NEAR_RAD = 0.06
 
 type Pos = number[]
 type Poly = Pos[][]
@@ -18,6 +33,8 @@ type Poly = Pos[][]
 interface Shape {
   code: string
   object: GeoMultiPolygon
+  centroid: [number, number]
+  small: boolean
 }
 
 function thin(ring: Pos[]): Pos[] {
@@ -46,24 +63,56 @@ function prepare(geometries: Record<string, Geometry>): Shape[] {
   for (const [code, g] of Object.entries(geometries)) {
     if (SKIP.has(code)) continue
     const polys = g.type === "Polygon" ? [g.coordinates] : g.coordinates
+    const object: GeoMultiPolygon = {
+      type: "MultiPolygon",
+      coordinates: polys.map(fixPolygon),
+    }
     out.push({
       code,
-      object: { type: "MultiPolygon", coordinates: polys.map(fixPolygon) },
+      object,
+      centroid: geoCentroid(object),
+      small: geoArea(object) < SMALL_SR,
     })
   }
   return out
 }
 
+const clamp = (v: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, v))
+
 interface Props {
   geometries: Record<string, Geometry>
   completed: string[]
   className?: string
+  interactive?: boolean
+  selected?: string | null
+  onSelect?: (code: string | null) => void
 }
 
-export function SpinningGlobe({ geometries, completed, className }: Props) {
+export function SpinningGlobe({
+  geometries,
+  completed,
+  className,
+  interactive = false,
+  selected = null,
+  onSelect,
+}: Props) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const rot = useRef({ lon: START, lat: TILT, vel: 0 })
+  const selectedRef = useRef<string | null>(null)
+  const onSelectRef = useRef(onSelect)
+  const drawRef = useRef<(() => void) | null>(null)
   const shapes = useMemo(() => prepare(geometries), [geometries])
   const done = useMemo(() => new Set(completed), [completed])
+
+  useEffect(() => {
+    onSelectRef.current = onSelect
+  }, [onSelect])
+
+  useEffect(() => {
+    selectedRef.current = selected
+    drawRef.current?.()
+  }, [selected])
 
   useEffect(() => {
     const canvas = ref.current
@@ -108,9 +157,9 @@ export function SpinningGlobe({ geometries, completed, className }: Props) {
     shade.addColorStop(0.45, "rgba(255,255,255,0)")
     shade.addColorStop(1, "rgba(3,20,71,0.5)")
 
-    function draw(rotation: number) {
+    function draw() {
       if (!ctx) return
-      projection.rotate([rotation, TILT, 0])
+      projection.rotate([rot.current.lon, rot.current.lat, 0])
       ctx.clearRect(0, 0, size, size)
 
       ctx.beginPath()
@@ -136,33 +185,181 @@ export function SpinningGlobe({ geometries, completed, className }: Props) {
       ctx.lineWidth = 1.5
       ctx.strokeStyle = "rgba(255,255,255,0.55)"
       ctx.stroke()
+
+      const chosen = selectedRef.current
+      if (chosen) {
+        const s = shapes.find((x) => x.code === chosen)
+        if (s) {
+          ctx.beginPath()
+          path(s.object)
+          ctx.lineWidth = 3
+          ctx.lineJoin = "round"
+          ctx.strokeStyle = HILITE
+          ctx.stroke()
+        }
+      }
     }
 
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      draw(START)
-      return
+    drawRef.current = draw
+
+    function pick(clientX: number, clientY: number) {
+      if (!canvas) return
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) return
+      const x = ((clientX - rect.left) / rect.width) * size
+      const y = ((clientY - rect.top) / rect.height) * size
+
+      if (Math.hypot(x - size / 2, y - size / 2) > radius) {
+        onSelectRef.current?.(null)
+        return
+      }
+
+      projection.rotate([rot.current.lon, rot.current.lat, 0])
+      const ll = projection.invert?.([x, y])
+      if (!ll || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) {
+        onSelectRef.current?.(null)
+        return
+      }
+
+      let code: string | null = null
+      for (const s of shapes) {
+        if (geoContains(s.object, ll)) {
+          code = s.code
+          break
+        }
+      }
+      if (!code) {
+        let best = NEAR_RAD
+        for (const s of shapes) {
+          if (!s.small) continue
+          const d = geoDistance(ll, s.centroid)
+          if (d < best) {
+            best = d
+            code = s.code
+          }
+        }
+      }
+      onSelectRef.current?.(code)
+    }
+
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+
+    let dragging = false
+    let pid = -1
+    let lastX = 0
+    let lastY = 0
+    let lastT = 0
+    let startX = 0
+    let startY = 0
+    let startT = 0
+    let travel = 0
+
+    const down = (e: PointerEvent) => {
+      if (dragging) return
+      dragging = true
+      pid = e.pointerId
+      lastX = e.clientX
+      lastY = e.clientY
+      lastT = performance.now()
+      startX = e.clientX
+      startY = e.clientY
+      startT = lastT
+      travel = 0
+      rot.current.vel = 0
+      canvas.setPointerCapture(e.pointerId)
+    }
+
+    const move = (e: PointerEvent) => {
+      if (!dragging || e.pointerId !== pid) return
+      const now = performance.now()
+      const dx = e.clientX - lastX
+      const dy = e.clientY - lastY
+      const dt = Math.max(1, now - lastT) / 1000
+      const k = 180 / (Math.PI * radius)
+      const r = rot.current
+      travel = Math.max(travel, Math.hypot(e.clientX - startX, e.clientY - startY))
+      r.lon += dx * k
+      r.lat = clamp(r.lat - dy * k, -MAX_TILT, MAX_TILT)
+      r.vel = clamp(0.6 * r.vel + 0.4 * ((dx * k) / dt), -MAX_VEL, MAX_VEL)
+      lastX = e.clientX
+      lastY = e.clientY
+      lastT = now
+      if (reduced) draw()
+    }
+
+    const up = (e: PointerEvent) => {
+      if (!dragging || e.pointerId !== pid) return
+      dragging = false
+      pid = -1
+      const now = performance.now()
+      if (travel < TAP_PX && now - startT < TAP_MS) {
+        rot.current.vel = 0
+        pick(e.clientX, e.clientY)
+      } else if (reduced || now - lastT > 100) {
+        rot.current.vel = 0
+      }
+    }
+
+    const cancel = (e: PointerEvent) => {
+      if (!dragging || e.pointerId !== pid) return
+      dragging = false
+      pid = -1
+      rot.current.vel = 0
+    }
+
+    if (interactive) {
+      canvas.addEventListener("pointerdown", down)
+      canvas.addEventListener("pointermove", move)
+      canvas.addEventListener("pointerup", up)
+      canvas.addEventListener("pointercancel", cancel)
+    }
+
+    const cleanup = () => {
+      canvas.removeEventListener("pointerdown", down)
+      canvas.removeEventListener("pointermove", move)
+      canvas.removeEventListener("pointerup", up)
+      canvas.removeEventListener("pointercancel", cancel)
+      drawRef.current = null
+    }
+
+    if (reduced) {
+      draw()
+      return cleanup
     }
 
     let frame = 0
-    let startTime: number | null = null
+    let lastTime = 0
     let lastDraw = 0
     const tick = (now: number) => {
       frame = requestAnimationFrame(tick)
-      if (now - lastDraw < FRAME_MS) return
+      const dt = lastTime ? Math.min(0.1, (now - lastTime) / 1000) : 0
+      lastTime = now
+      if (!dragging) {
+        const r = rot.current
+        const base = selectedRef.current ? 0 : SPEED
+        r.lon = (r.lon + (base + r.vel) * dt) % 360
+        r.vel *= Math.exp(-FRICTION * dt)
+        r.lat += (TILT - r.lat) * Math.min(1, dt * 1.2)
+      }
+      if (!dragging && now - lastDraw < FRAME_MS) return
       lastDraw = now
-      if (startTime === null) startTime = now
-      draw(START + ((now - startTime) / 1000) * SPEED)
+      draw()
     }
     frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [shapes, done])
+
+    return () => {
+      cancelAnimationFrame(frame)
+      cleanup()
+    }
+  }, [shapes, done, interactive])
 
   return (
     <canvas
       ref={ref}
       className={className}
+      style={interactive ? { touchAction: "none", cursor: "grab" } : undefined}
       role="img"
-      aria-label="Globo terráqueo girando con todos los países en verde"
+      aria-label="Globo terráqueo con los países que has completado en verde"
     />
   )
 }

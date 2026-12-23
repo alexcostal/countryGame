@@ -5,6 +5,7 @@ import Gallery from "@/screens/Gallery"
 import HomeScreen from "@/screens/HomeScreen"
 import MapScreen from "@/screens/MapScreen"
 import SettingsScreen from "@/screens/SettingsScreen"
+import ContinentLab from "@/screens/ContinentLab"
 
 type Screen = "home" | "game" | "settings" | "map"
 
@@ -20,7 +21,16 @@ export default function App() {
     return <CompleteScreen onMap={noop} onHome={noop} />
   }
 
-  if (screen === "game") return <GameScreen onHome={goHome} />
+  if (
+    import.meta.env.DEV &&
+    new URLSearchParams(window.location.search).has("continentes")
+  ) {
+    return <ContinentLab />
+  }
+
+  if (screen === "game") {
+    return <GameScreen onHome={goHome} />
+  }
   if (screen === "settings") return <SettingsScreen onBack={goHome} />
   if (screen === "map") return <MapScreen onBack={goHome} />
   return (
