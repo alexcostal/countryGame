@@ -409,43 +409,6 @@
   .reveal-in { animation: none; }
 }
 
-@keyframes dog-turn {
-  0% {
-    opacity: 0;
-    transform: perspective(800px) translateY(30px) scale(0.7) rotateY(0deg);
-  }
-  15% {
-    opacity: 1;
-    transform: perspective(800px) translateY(0) scale(1) rotateY(0deg);
-  }
-  25% {
-    opacity: 1;
-    transform: perspective(800px) translateY(-18px) scale(1) rotateY(0deg);
-  }
-  70% {
-    opacity: 1;
-    transform: perspective(800px) translateY(-18px) scale(1) rotateY(360deg);
-  }
-  82% {
-    opacity: 1;
-    transform: perspective(800px) translateY(0) scale(1) rotateY(360deg);
-  }
-  100% {
-    opacity: 0;
-    transform: perspective(800px) translateY(0) scale(0.9) rotateY(360deg);
-  }
-}
-.dog-turn {
-  animation-name: dog-turn;
-  animation-timing-function: ease-in-out;
-  animation-fill-mode: both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dog-turn { animation: none; }
-}
-
-
 @keyframes dog-run {
   from { left: calc(var(--dog-w) * -1); }
   to { left: 100%; }

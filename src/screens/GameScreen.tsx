@@ -14,6 +14,7 @@ import type { Country } from "@/game/types"
 import { useGame } from "@/game/useGame"
 import { useGeometries } from "@/game/useGeometries"
 import { SuccessBanner } from "@/components/SuccessBanner"
+import CompleteScreen from "@/screens/CompleteScreen"
 
 const DOG_MS = 2600
 
@@ -25,7 +26,12 @@ const byName = (a: string, b: string) => a.localeCompare(b, "es")
 const COUNTRY_NAMES = COUNTRIES.map((c) => c.name).sort(byName)
 const CAPITAL_NAMES = [...new Set(COUNTRIES.map((c) => c.capital))].sort(byName)
 
-export default function GameScreen({ onHome }: { onHome: () => void }) {
+interface Props {
+  onHome: () => void
+  onGlobe: () => void
+}
+
+export default function GameScreen({ onHome, onGlobe }: Props) {
   const [saved] = useState(loadRecords)
   const game = useGame(COUNTRIES, saved)
   const geometries = useGeometries()
@@ -63,12 +69,7 @@ export default function GameScreen({ onHome }: { onHome: () => void }) {
     state.phase === "solved"
 
   if (state.phase === "complete") {
-    return (
-      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-4">
-        <p>Los tienes todos.</p>
-        <Button onClick={onHome}>Inicio</Button>
-      </div>
-    )
+    return <CompleteScreen onGlobe={onGlobe} onHome={onHome} />
   }
 
   const celebrate = state.phase === "countryDone" || state.phase === "solved"
@@ -193,7 +194,7 @@ export default function GameScreen({ onHome }: { onHome: () => void }) {
                 state.phase === "solved" ? "bg-green-600 text-white hover:bg-green-700" : ""
               }
             >
-              Otro país
+              {game.pendingCount === 0 ? "Ver el final" : "Otro país"}
             </Button>
           </>
         )}

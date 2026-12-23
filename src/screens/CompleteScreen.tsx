@@ -1,39 +1,28 @@
-import { useEffect, useState } from "react"
 import { COUNTRIES } from "@/data/countries"
 import { Confetti } from "@/components/Confetti"
+import { DogSprite } from "@/components/DogSprite"
 import { SpinningGlobe } from "@/components/SpinningGlobe"
 import { useGeometries } from "@/game/useGeometries"
 
 interface Props {
-  onMap: () => void
+  onGlobe: () => void
   onHome: () => void
 }
 
 const ALL = COUNTRIES.map((c) => c.code)
-const DOG_MS = 3200
-const DOG_SRC = `${import.meta.env.BASE_URL}perro.png`
+const GLOBE = "min(84vw, 360px, 38dvh)"
+const DOG = `calc(${GLOBE} * 0.46)`
+// Negativo: el suelo va hacia la izquierda y la perra avanza a la derecha.
+const GLOBE_SPEED = -16
 
 const primary =
   "flex h-14 w-full items-center justify-center rounded-full bg-neutral-900 px-7 text-base font-medium text-white transition-transform active:scale-[0.98]"
 const secondary =
   "flex h-12 w-full items-center justify-center rounded-full border border-neutral-300 bg-white/70 text-sm font-medium text-neutral-800 active:bg-neutral-100"
 
-export default function CompleteScreen({ onMap, onHome }: Props) {
+export default function CompleteScreen({ onGlobe, onHome }: Props) {
   const geometries = useGeometries()
   const ready = geometries !== null && Object.keys(geometries).length > 0
-
-  const [stage, setStage] = useState<"dog" | "globe">(() =>
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "globe"
-      : "dog",
-  )
-  const [dogLoaded, setDogLoaded] = useState(false)
-
-  useEffect(() => {
-    if (stage !== "dog" || !dogLoaded) return
-    const id = window.setTimeout(() => setStage("globe"), DOG_MS)
-    return () => window.clearTimeout(id)
-  }, [stage, dogLoaded])
 
   return (
     <main
@@ -47,7 +36,7 @@ export default function CompleteScreen({ onMap, onHome }: Props) {
       <Confetti count={70} />
 
       <div className="text-center">
-        <h1 className="text-4xl font-semibold tracking-[-0.03em]">
+        <h1 className="text-[min(2.25rem,9vw)] leading-tight font-semibold tracking-[-0.03em]">
           ¡Mundo <span className="text-[#009999]">completado</span>!
         </h1>
         <p className="mt-2 text-sm text-neutral-500">
@@ -56,39 +45,29 @@ export default function CompleteScreen({ onMap, onHome }: Props) {
       </div>
 
       <div className="flex w-full flex-1 items-center justify-center">
-        {stage === "dog" ? (
-          <img
-            src={DOG_SRC}
-            alt=""
-            draggable={false}
-            onLoad={() => setDogLoaded(true)}
-            onError={() => setStage("globe")}
-            className="dog-turn pointer-events-none h-[min(46dvh,360px)] w-auto"
-            style={{
-              animationDuration: `${DOG_MS}ms`,
-              animationPlayState: dogLoaded ? "running" : "paused",
-            }}
-          />
-        ) : (
-          <div className="reveal-in aspect-square w-[min(84vw,360px)]">
-            {ready && (
-              <SpinningGlobe
-                geometries={geometries}
-                completed={ALL}
-                className="block aspect-square w-full"
-              />
-            )}
+        {geometries !== null && (
+          <div className="reveal-in flex flex-col items-center">
+            {/* El margen baja las patas hasta el borde del globo. */}
+            <div className="relative z-10 -mb-4">
+              <DogSprite width={DOG} />
+            </div>
+            <div className="aspect-square" style={{ width: GLOBE }}>
+              {ready && (
+                <SpinningGlobe
+                  geometries={geometries}
+                  completed={ALL}
+                  speed={GLOBE_SPEED}
+                  className="block aspect-square w-full"
+                />
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      <div
-        className={`flex w-full max-w-md flex-col gap-3 ${
-          stage === "dog" ? "invisible" : "reveal-in"
-        }`}
-      >
-        <button type="button" onClick={onMap} className={primary}>
-          Ver mapamundi
+      <div className="flex w-full max-w-md flex-col gap-3">
+        <button type="button" onClick={onGlobe} className={primary}>
+          Ver globo
         </button>
         <button type="button" onClick={onHome} className={secondary}>
           Inicio
